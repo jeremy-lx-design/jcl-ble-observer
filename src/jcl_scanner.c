@@ -27,19 +27,20 @@ typedef struct {
 
 _Static_assert(sizeof(slot_t) == 96, "scanner slot layout");
 
+/* clang-format off */
 static inline uint32_t now_ms(void)                  { return (uint32_t)(esp_timer_get_time() / 1000); }
 static inline bool     slot_used(const slot_t *s)    { return s->e.flags & JCL_SCAN_F_USED; }
 static inline uint16_t hash16(uint32_t h)            { return (uint16_t)(h ^ (h >> 16)); }
+/* clang-format on */
 
-static slot_t s_slots[JCL_SCANNER_MAX_DEVICES];
+static slot_t       s_slots[JCL_SCANNER_MAX_DEVICES];
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
-static uint32_t s_adv_total;
-static uint32_t s_adv_dropped;
+static uint32_t     s_adv_total;
+static uint32_t     s_adv_dropped;
 static int8_t (*s_rssi_min)(void);
 
 /* FNV-1a */
-static uint32_t hash_bytes(const uint8_t *p, size_t n, uint32_t h)
-{
+static uint32_t hash_bytes(const uint8_t *p, size_t n, uint32_t h) {
     for (size_t i = 0; i < n; i++) {
         h ^= p[i];
         h *= 16777619u;
@@ -47,22 +48,19 @@ static uint32_t hash_bytes(const uint8_t *p, size_t n, uint32_t h)
     return h;
 }
 
-static uint32_t addr_hash(const uint8_t addr[6], uint8_t type)
-{
+static uint32_t addr_hash(const uint8_t addr[6], uint8_t type) {
     return hash_bytes(addr, 6, hash_bytes(&type, 1, 2166136261u));
 }
 
-void jcl_scanner_init(int8_t (*rssi_min)(void))
-{
+void jcl_scanner_init(int8_t (*rssi_min)(void)) {
     s_rssi_min = rssi_min;
     memset(s_slots, 0, sizeof(s_slots));
 }
 
-void jcl_scanner_on_adv(const uint8_t addr[6], uint8_t addr_type, int8_t rssi,
-                    const uint8_t *data, uint8_t len, bool is_rsp)
-{
-    uint32_t now = now_ms();
-    int8_t rssi_min = s_rssi_min ? s_rssi_min() : -127;
+void jcl_scanner_on_adv(const uint8_t addr[6], uint8_t addr_type, int8_t rssi, const uint8_t *data, uint8_t len,
+                        bool is_rsp) {
+    uint32_t now      = now_ms();
+    int8_t   rssi_min = s_rssi_min ? s_rssi_min() : -127;
     if (len > JCL_SCANNER_ADV_MAX) {
         len = JCL_SCANNER_ADV_MAX;
     }
@@ -78,7 +76,7 @@ void jcl_scanner_on_adv(const uint8_t addr[6], uint8_t addr_type, int8_t rssi,
 
     /* Open addressing, linear probe. */
     uint32_t start = addr_hash(addr, addr_type) % JCL_SCANNER_MAX_DEVICES;
-    slot_t *slot = NULL;
+    slot_t  *slot  = NULL;
     for (int i = 0; i < JCL_SCANNER_MAX_DEVICES; i++) {
         slot_t *s = &s_slots[(start + i) % JCL_SCANNER_MAX_DEVICES];
         if (!slot_used(s)) {
@@ -123,10 +121,9 @@ void jcl_scanner_on_adv(const uint8_t addr[6], uint8_t addr_type, int8_t rssi,
     taskEXIT_CRITICAL(&s_lock);
 }
 
-int jcl_scanner_flush(jcl_scan_cb_t cb, void *ctx, jcl_scan_stats_t *stats)
-{
-    uint32_t now = now_ms();
-    int n = 0;
+int jcl_scanner_flush(jcl_scan_cb_t cb, void *ctx, jcl_scan_stats_t *stats) {
+    uint32_t now     = now_ms();
+    int      n       = 0;
     uint16_t tracked = 0;
 
     /*
@@ -155,17 +152,17 @@ int jcl_scanner_flush(jcl_scan_cb_t cb, void *ctx, jcl_scan_stats_t *stats)
             taskEXIT_CRITICAL(&s_lock);
             continue;
         }
-        jcl_scan_entry_t copy = s->e;
-        bool refresh = now - s->sent_at_ms > ADV_REFRESH_MS;
-        bool adv     = s->cur_hash != s->sent_hash || refresh;
-        bool rsp     = s->e.rsp_len && (s->rsp_hash != s->rsp_sent_hash || refresh);
-        copy.flags   = (adv ? JCL_SCAN_F_ADV_CHANGED : 0) | (rsp ? JCL_SCAN_F_RSP_CHANGED : 0);
-        s->rsp_sent_hash = s->rsp_hash;
+        jcl_scan_entry_t copy    = s->e;
+        bool             refresh = now - s->sent_at_ms > ADV_REFRESH_MS;
+        bool             adv     = s->cur_hash != s->sent_hash || refresh;
+        bool             rsp     = s->e.rsp_len && (s->rsp_hash != s->rsp_sent_hash || refresh);
+        copy.flags               = (adv ? JCL_SCAN_F_ADV_CHANGED : 0) | (rsp ? JCL_SCAN_F_RSP_CHANGED : 0);
+        s->rsp_sent_hash         = s->rsp_hash;
         if (adv) {
             s->sent_hash  = s->cur_hash;
             s->sent_at_ms = now;
         }
-        s->e.count = 0;
+        s->e.count    = 0;
         s->e.rssi_sum = 0;
         taskEXIT_CRITICAL(&s_lock);
 
@@ -175,10 +172,10 @@ int jcl_scanner_flush(jcl_scan_cb_t cb, void *ctx, jcl_scan_stats_t *stats)
 
     if (stats) {
         taskENTER_CRITICAL(&s_lock);
-        stats->adv_total = s_adv_total;
+        stats->adv_total   = s_adv_total;
         stats->adv_dropped = s_adv_dropped;
-        s_adv_total = 0;
-        s_adv_dropped = 0;
+        s_adv_total        = 0;
+        s_adv_dropped      = 0;
         taskEXIT_CRITICAL(&s_lock);
         stats->tracked = tracked;
     }
