@@ -10,20 +10,27 @@
 #define JCL_SCANNER_MAX_DEVICES 256
 #define JCL_SCANNER_ADV_MAX     31
 
-/* One device's aggregated advertisements over a report window. */
+/* jcl_scan_entry_t.flags */
+#define JCL_SCAN_F_ADV_CHANGED (1u << 0) /* payload differs from the last one reported */
+#define JCL_SCAN_F_RSP_CHANGED (1u << 1) /* same for the scan response                  */
+#define JCL_SCAN_F_USED        (1u << 7) /* table internal                             */
+
+/* One device's aggregated advertisements over a report window (80 bytes, no padding). */
 typedef struct {
-    uint8_t addr[6];        /* as received (little endian, NimBLE order) */
-    uint8_t addr_type;      /* 0 public, 1 random (BLE_ADDR_*) */
+    int32_t  rssi_sum;
     uint16_t count;
-    int32_t rssi_sum;
-    int8_t rssi_max;
-    uint8_t adv_len;
-    bool adv_changed;       /* payload differs from the last one reported */
-    uint8_t adv[JCL_SCANNER_ADV_MAX];
-    uint8_t rsp_len;        /* scan response (active scanning), 0 if none */
-    bool rsp_changed;
-    uint8_t rsp[JCL_SCANNER_ADV_MAX];
+    uint8_t  addr[6];                   /* as received (little endian, NimBLE order) */
+    uint8_t  addr_type;                 /* 0 public, 1 random (BLE_ADDR_*)            */
+    uint8_t  flags;                     /* JCL_SCAN_F_*                               */
+    int8_t   rssi_max;
+    uint8_t  adv_len;
+    uint8_t  rsp_len;                   /* scan response (active scanning), 0 if none */
+    uint8_t  adv[JCL_SCANNER_ADV_MAX];
+    uint8_t  rsp[JCL_SCANNER_ADV_MAX];
 } jcl_scan_entry_t;
+
+static inline bool jcl_scan_adv_changed(const jcl_scan_entry_t *e) { return e->flags & JCL_SCAN_F_ADV_CHANGED; }
+static inline bool jcl_scan_rsp_changed(const jcl_scan_entry_t *e) { return e->flags & JCL_SCAN_F_RSP_CHANGED; }
 
 typedef struct {
     uint32_t adv_total;     /* advertisements received (before filtering) */
