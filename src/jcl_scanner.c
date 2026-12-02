@@ -11,21 +11,20 @@
 #define ADV_REFRESH_MS 30000u
 
 /*
- * 96 bytes. Times are 32-bit milliseconds (only ever compared over 30 s, and
+ * 92 bytes. Times are 32-bit milliseconds (only ever compared over 30 s, and
  * unsigned subtraction survives the wrap). 16-bit payload hashes: a collision
- * only delays a change until the next 30 s refresh.
+ * only delays a change until the next 30 s refresh. The current payloads'
+ * hashes are computed on flush, not stored (nor hashed on every advertisement).
  */
 typedef struct {
     uint32_t         last_seen_ms;
     uint32_t         sent_at_ms;    /* when the payload was last included in a report */
     uint16_t         sent_hash;     /* hash of the last adv payload included in a report */
-    uint16_t         cur_hash;
     uint16_t         rsp_sent_hash; /* same for the scan response */
-    uint16_t         rsp_hash;
     jcl_scan_entry_t e;             /* e.flags & JCL_SCAN_F_USED: slot in use */
 } slot_t;
 
-_Static_assert(sizeof(slot_t) == 96, "scanner slot layout");
+_Static_assert(sizeof(slot_t) == 92, "scanner slot layout");
 
 /* clang-format off */
 static inline uint32_t now_ms(void)                  { return (uint32_t)(esp_timer_get_time() / 1000); }
@@ -48,8 +47,12 @@ static uint32_t hash_bytes(const uint8_t *p, size_t n, uint32_t h) {
     return h;
 }
 
+static uint16_t payload_hash(const uint8_t *p, uint8_t len) {
+    return len ? hash16(hash_bytes(p, len, 2166136261u)) : 0;
+}
+
 static uint32_t addr_hash(const uint8_t addr[6], uint8_t type) {
-    return hash_bytes(addr, 6, hash_bytes(&type, 1, 2166136261u));
+    return hash_bytes(addr, 6, (2166136261u ^ type) * 16777619u); /* type first */
 }
 
 void jcl_scanner_init(int8_t (*rssi_min)(void)) {
@@ -64,7 +67,6 @@ void jcl_scanner_on_adv(const uint8_t addr[6], uint8_t addr_type, int8_t rssi, c
     if (len > JCL_SCANNER_ADV_MAX) {
         len = JCL_SCANNER_ADV_MAX;
     }
-    uint16_t payload_hash = len ? hash16(hash_bytes(data, len, 2166136261u)) : 0;
 
     taskENTER_CRITICAL(&s_lock);
     s_adv_total++;
@@ -109,12 +111,10 @@ void jcl_scanner_on_adv(const uint8_t addr[6], uint8_t addr_type, int8_t rssi, c
     slot->last_seen_ms = now;
     if (is_rsp) {
         if (len) {
-            slot->rsp_hash = payload_hash;
             memcpy(e->rsp, data, len);
             e->rsp_len = len;
         }
     } else {
-        slot->cur_hash = payload_hash;
         memcpy(e->adv, data, len);
         e->adv_len = len;
     }
@@ -131,43 +131,44 @@ int jcl_scanner_flush(jcl_scan_cb_t cb, void *ctx, jcl_scan_stats_t *stats) {
      * the BLE host keeps running between slots.
      */
     for (int i = 0; i < JCL_SCANNER_MAX_DEVICES; i++) {
-        slot_t *s = &s_slots[i];
+        slot_t          *s = &s_slots[i];
+        jcl_scan_entry_t copy;
+        bool             report = false;
         taskENTER_CRITICAL(&s_lock);
         if (!slot_used(s)) {
-            taskEXIT_CRITICAL(&s_lock);
-            continue;
-        }
-        if (s->e.count == 0 && now - s->last_seen_ms > EVICT_AFTER_MS) {
+            /* free */
+        } else if (s->e.count) {
+            copy              = s->e;
+            uint16_t cur_hash = payload_hash(copy.adv, copy.adv_len);
+            uint16_t rsp_hash = payload_hash(copy.rsp, copy.rsp_len);
+            bool     refresh  = now - s->sent_at_ms > ADV_REFRESH_MS;
+            bool     adv      = cur_hash != s->sent_hash || refresh;
+            bool     rsp      = copy.rsp_len && (rsp_hash != s->rsp_sent_hash || refresh);
+            copy.flags        = (adv ? JCL_SCAN_F_ADV_CHANGED : 0) | (rsp ? JCL_SCAN_F_RSP_CHANGED : 0);
+            s->rsp_sent_hash  = rsp_hash;
+            if (adv) {
+                s->sent_hash  = cur_hash;
+                s->sent_at_ms = now;
+            }
+            s->e.count    = 0;
+            s->e.rssi_sum = 0;
+            report        = true;
+            tracked++;
+        } else if (now - s->last_seen_ms > EVICT_AFTER_MS) {
             /*
              * Eviction leaves a hole in a probe chain. Rare and harmless:
              * a later lookup may create a duplicate slot for the same
              * device, which merges again once the old one is evicted.
              */
             s->e.flags = 0;
-            taskEXIT_CRITICAL(&s_lock);
-            continue;
+        } else {
+            tracked++;
         }
-        tracked++;
-        if (s->e.count == 0) {
-            taskEXIT_CRITICAL(&s_lock);
-            continue;
-        }
-        jcl_scan_entry_t copy    = s->e;
-        bool             refresh = now - s->sent_at_ms > ADV_REFRESH_MS;
-        bool             adv     = s->cur_hash != s->sent_hash || refresh;
-        bool             rsp     = s->e.rsp_len && (s->rsp_hash != s->rsp_sent_hash || refresh);
-        copy.flags               = (adv ? JCL_SCAN_F_ADV_CHANGED : 0) | (rsp ? JCL_SCAN_F_RSP_CHANGED : 0);
-        s->rsp_sent_hash         = s->rsp_hash;
-        if (adv) {
-            s->sent_hash  = s->cur_hash;
-            s->sent_at_ms = now;
-        }
-        s->e.count    = 0;
-        s->e.rssi_sum = 0;
         taskEXIT_CRITICAL(&s_lock);
-
-        n++;
-        cb(&copy, ctx);
+        if (report) {
+            n++;
+            cb(&copy, ctx);
+        }
     }
 
     if (stats) {
