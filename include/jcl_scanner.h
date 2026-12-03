@@ -7,13 +7,21 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define JCL_SCANNER_MAX_DEVICES 256
-#define JCL_SCANNER_ADV_MAX     31
+#if defined(__has_include)
+#if __has_include("jcl_config.h") /* the project's overrides */
+#include "jcl_config.h"
+#endif
+#endif
+
+#ifndef JCL_SCANNER_MAX_DEVICES
+#define JCL_SCANNER_MAX_DEVICES 256 /* devices tracked; jcl_config.h may override */
+#endif
+#define JCL_SCANNER_ADV_MAX    31
 
 /* jcl_scan_entry_t.flags */
-#define JCL_SCAN_F_ADV_CHANGED  (1u << 0) /* payload differs from the last one reported */
-#define JCL_SCAN_F_RSP_CHANGED  (1u << 1) /* same for the scan response                  */
-#define JCL_SCAN_F_USED         (1u << 7) /* table internal                             */
+#define JCL_SCAN_F_ADV_CHANGED (1u << 0) /* payload differs from the last one reported */
+#define JCL_SCAN_F_RSP_CHANGED (1u << 1) /* same for the scan response                  */
+#define JCL_SCAN_F_USED        (1u << 7) /* table internal                             */
 
 /* One device's aggregated advertisements over a report window (80 bytes, no padding). */
 typedef struct {
